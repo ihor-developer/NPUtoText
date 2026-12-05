@@ -1,6 +1,7 @@
 import argparse
 from collections import Counter
 from hashlib import sha256
+from itertools import groupby
 import os
 from pathlib import Path
 import shutil
@@ -58,10 +59,8 @@ def add_layer(page, lines, to_page, font):
     import pymupdf as pdf
 
     names = {entry[4] for entry in page.get_fonts()}
-    name = "NPUtoText"
-    while name in names:
-        name += "_"
-    page.insert_font(fontname=name, fontbuffer=font.buffer)
+    font_names = {}
+    fallback = None
     shape = page.new_shape()
     inserted = []
     for line in lines:
@@ -72,15 +71,37 @@ def add_layer(page, lines, to_page, font):
         if height < 0.1 or abs(across) < 0.1:
             continue
         font_size = height / (font.ascender - font.descender)
-        advance = font.text_length(line.text, fontsize=font_size)
+        spans = []
+        for supported, characters in groupby(line.text, key=lambda char: bool(font.has_glyph(ord(char)))):
+            span_font = font
+            if not supported:
+                if fallback is None:
+                    fallback = pdf.Font("cjk")
+                span_font = fallback
+            text = "".join(characters)
+            spans.append((text, span_font, span_font.text_length(text, fontsize=font_size)))
+        advance = sum(width for _, _, width in spans)
         if advance <= 0:
             continue
         baseline = top_left + down * (font.ascender / (font.ascender - font.descender))
         # PyMuPDF's morph matrix uses PDF coordinates, with positive y pointing up.
         transform = pdf.Matrix(across.x / advance, -across.y / advance,
                                -down.x / height, down.y / height, 0, 0)
-        if shape.insert_text(baseline, line.text, fontsize=font_size, fontname=name,
-                             render_mode=3, morph=(baseline, transform)):
+        offset = 0.0
+        written = 0
+        for text, span_font, width in spans:
+            if span_font not in font_names:
+                name = "NPUtoText"
+                while name in names:
+                    name += "_"
+                names.add(name)
+                page.insert_font(fontname=name, fontbuffer=span_font.buffer)
+                font_names[span_font] = name
+            origin = baseline + across * (offset / advance)
+            written += shape.insert_text(origin, text, fontsize=font_size, fontname=font_names[span_font],
+                                         render_mode=3, morph=(origin, transform))
+            offset += width
+        if written:
             inserted.append(line.text)
     shape.commit()
     return inserted
@@ -129,7 +150,8 @@ def ocr_page(page, get_ocr):
     if not lines:
         return [], native, None
     signature = render_signature(page)
-    inserted = add_layer(page, lines, to_page, pdf.Font("cjk"))
+    font = pdf.Font(script=pdf.mupdf.UCDN_SCRIPT_LATIN)
+    inserted = add_layer(page, lines, to_page, font)
     return inserted, native, signature
 
 

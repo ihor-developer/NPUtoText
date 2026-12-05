@@ -76,14 +76,13 @@ class NpuDetector:
 
 class Ocr:
     def __init__(self, cache: Path):
-        from rapidocr import LangDet, LangRec, ModelType, OCRVersion, RapidOCR
+        from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
         from rapidocr.ch_ppocr_rec import TextRecognizer
 
         print("Loading OCR models (downloaded once on first use)…", file=sys.stderr)
         self.engine = RapidOCR(params={
             "Global.model_root_dir": str(cache),
             "Global.log_level": "warning",
-            "Det.lang_type": LangDet.MULTI,
             "Det.ocr_version": OCRVersion.PPOCRV6,
             "Det.model_type": ModelType.MEDIUM,
             "Det.limit_type": "max",
